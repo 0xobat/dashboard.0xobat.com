@@ -65,7 +65,7 @@
     "@tailwindcss/postcss": "^4.1.5",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/jwk-to-pem": "^2.0.3",
-    "@types/node": "^22.15.30",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.1",
     "@types/web-push": "^3.6.4",
