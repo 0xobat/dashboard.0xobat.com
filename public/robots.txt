@@ -1,0 +1,4 @@
+# Finance Hub is a private application: no crawling, no sitemap.
+
+User-agent: *
+Disallow: /

@@ -1,0 +1,15 @@
+'use client'
+
+import { useQuery } from '@tanstack/react-query'
+import { getCategories } from '@/actions/finance'
+
+/**
+ * Query all categories grouped by type
+ */
+export function useCategories() {
+  return useQuery({
+    queryKey: ['categories'],
+    queryFn: () => getCategories(),
+    staleTime: 5 * 60 * 1000, // Categories don't change often
+  })
+}

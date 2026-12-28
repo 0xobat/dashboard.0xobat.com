@@ -1,0 +1,52 @@
+# Fly app for the finance MCP gateway. The steps are in docs/mcp.md
+# ("Deploy"). Secrets (keys, tokens, issuer, owner id, client id) are set with
+# `fly secrets set`, never here.
+#
+#   fly deploy --config services/mcp/fly.toml services/mcp
+#
+# Four values below are yours to change: `app`, `primary_region` (the Fly
+# region nearest your database; `fly platform regions` lists them),
+# FINANCE_API_URL and MCP_PUBLIC_URL. The GitHub workflow
+# (.github/workflows/deploy-mcp.yml) takes `app` and the two URLs from
+# repository variables instead; the region is read from this file.
+
+app = "your-finance-mcp"
+primary_region = "yyz"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  HOST = "::"
+  PORT = "8787"
+  LOG_LEVEL = "info"
+  FINANCE_API_URL = "https://your-domain.com"
+  # The URL entered in claude.ai, exactly. Change both if the app gets a custom domain.
+  MCP_PUBLIC_URL = "https://your-finance-mcp.fly.dev/mcp"
+  # Supabase signs every access token for "authenticated" (no RFC 8707 resource binding),
+  # so the gateway also requires MCP_OAUTH_CLIENT_IDS (a secret).
+  MCP_OAUTH_AUDIENCE = "authenticated"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  # Rate limits live in memory: run exactly one machine (fly scale count 1).
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 50
+    hard_limit = 100
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    path = "/health"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

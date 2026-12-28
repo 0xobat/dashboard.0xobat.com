@@ -1,0 +1,76 @@
+name: Checks
+
+# Formatting, lint, types, unit specs and the MCP gateway's own checks on
+# every pull request and on main: everything in `bun run verify` except the
+# build, which Vercel runs. A second job scans for committed secrets.
+# It needs no secrets: the database URLs are placeholders the Prisma client
+# wants to see, and nothing connects to them.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      DATABASE_URL: postgresql://postgres:local@127.0.0.1:54331/dashboard
+      DIRECT_URL: postgresql://postgres:local@127.0.0.1:54331/dashboard
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.11
+
+      # Playwright's test runner, which runs the unit specs, is a node program.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      # postinstall generates the Prisma client that the type check needs.
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Formatting
+        run: bun run format:check
+
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: bun run lint
+
+      - name: Types
+        if: ${{ !cancelled() }}
+        run: bun run check-types
+
+      - name: Unit specs
+        if: ${{ !cancelled() }}
+        run: bun run test:unit
+
+      - name: MCP gateway
+        if: ${{ !cancelled() }}
+        run: bun run mcp:verify
+
+  # Fails when a commit contains something that looks like a key or token.
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # the scan lists a pull request's commits
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        env:
+          # The run's own read-only token, not a repository secret.
+          GITHUB_TOKEN: ${{ github.token }}

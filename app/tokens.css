@@ -1,0 +1,62 @@
+/*
+ * Design tokens for the finance hub.
+ * Warm dark ground, honey accent. There is no light theme.
+ * Exposed to Tailwind via `@theme inline` in globals.css, so classes read
+ * `bg-surface`, `text-muted`, `border-line`, `bg-accent`, `text-positive`, ...
+ */
+:root {
+  --bg: #121110;
+  --surface: #1a1917;
+  --surface-2: #22201e;
+  --surface-3: #2a2826;
+  --line: #2e2b28;
+  --line-strong: #3a3733;
+  --text: #eeeae4;
+  --muted: #ada79f;
+  --faint: #8f8981;
+  --accent: #e3b861;
+  --accent-hover: #f0cd86;
+  --accent-ink: #1f1a10;
+  --accent-soft: #332b19;
+  --positive: #7cc4a4;
+  --positive-soft: #1e302a;
+  --positive-strong: #2e5a47;
+  --negative: #e89393;
+  --negative-soft: #3a2626;
+  --blue: #8fa8f0;
+  --blue-soft: #232a3d;
+  --violet: #b79be8;
+  --violet-soft: #2b2338;
+
+  /* shadcn variables remapped onto the tokens so components/ui follow. */
+  --radius: 12px;
+  --background: var(--bg);
+  --foreground: var(--text);
+  --card: var(--surface);
+  --card-foreground: var(--text);
+  --popover: var(--surface-2);
+  --popover-foreground: var(--text);
+  --primary: var(--accent);
+  --primary-foreground: var(--accent-ink);
+  --secondary: var(--surface-2);
+  --secondary-foreground: var(--text);
+  --muted-foreground: var(--muted);
+  --accent-foreground: var(--accent-ink);
+  --destructive: var(--negative);
+  --border: var(--line);
+  --input: var(--line-strong);
+  --ring: var(--accent);
+  --chart-1: var(--accent);
+  --chart-2: var(--positive);
+  --chart-3: var(--blue);
+  --chart-4: var(--violet);
+  --chart-5: var(--negative);
+  --sidebar: var(--surface);
+  --sidebar-foreground: var(--text);
+  --sidebar-primary: var(--accent);
+  --sidebar-primary-foreground: var(--accent-ink);
+  --sidebar-accent: var(--surface-2);
+  --sidebar-accent-foreground: var(--text);
+  --sidebar-border: var(--line);
+  --sidebar-ring: var(--accent);
+}

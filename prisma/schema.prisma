@@ -1,0 +1,774 @@
+// prisma/schema.prisma
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL") // For Supabase connection pooling
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum AccountType {
+  CASH
+  CREDIT_CARD
+  INVESTMENT
+  DEBT
+  OTHER
+}
+
+/// What an account is for, separate from its type. Money arriving in a SAVINGS
+/// or INVESTMENT account is saved or invested; money leaving it is withdrawn.
+/// Paying down a card or loan is a transfer, never saving, so those stay SPENDING.
+enum AccountRole {
+  SPENDING
+  SAVINGS
+  INVESTMENT
+}
+
+enum CategoryType {
+  INCOME
+  FIXED
+  INVESTMENT
+  PERSONAL
+  /// Money moving between the user's own accounts. Its own type rather than a
+  /// PERSONAL category so it groups and colours separately in the pickers, and
+  /// can never be mistaken for discretionary spend.
+  TRANSFER
+}
+
+enum GoalHorizon {
+  YEAR
+  QUARTER
+}
+
+enum GoalStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  ABANDONED
+}
+
+enum GoalScope {
+  /// Sum every active account, liabilities negated. Stays correct as accounts are added.
+  ALL_ACCOUNTS
+  /// Sum only the accounts joined through GoalAccount.
+  LINKED
+}
+
+/// How a goal measures its current value.
+enum GoalKind {
+  /// Sum of the goal's account set (scope LINKED or ALL_ACCOUNTS).
+  SAVINGS
+  /// Latest month's net worth from snapshots.
+  NET_WORTH
+  /// Business revenue. Arrives with the business connection.
+  REVENUE
+  /// Latest GoalProgress value entered by hand.
+  CUSTOM
+}
+
+enum RecurringFrequency {
+  WEEKLY
+  BIWEEKLY
+  MONTHLY
+  QUARTERLY
+  YEARLY
+}
+
+enum RecurringStatus {
+  SUGGESTED
+  ACTIVE
+  IGNORED
+}
+
+enum ReviewStatus {
+  OPEN
+  REVIEWED
+}
+
+enum SyncRunStatus {
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+/// Whether a category group is budgeted as one amount or per category.
+enum BudgetLevel {
+  CATEGORY
+  GROUP
+}
+
+/// How regular a category's spending is. Null for income and transfer categories.
+enum CategoryVariability {
+  FIXED
+  FLEXIBLE
+  NON_MONTHLY
+}
+
+/// The Budget screen's four allocation buckets.
+enum BudgetBucket {
+  FIXED
+  BUILD
+  GOALS
+  SPENDING
+}
+
+/// Where a transaction row came from.
+enum TransactionSource {
+  PLAID
+  CSV
+  MANUAL
+}
+
+/// What set a transaction's category. Null when nothing has.
+enum CategorySource {
+  RULE
+  USER
+  IMPORT
+  AI
+}
+
+/// Export formats the importer reads. Also the namespace of an AccountAlias key.
+enum ImportSource {
+  monarch
+  cibc_visa
+  cibc_chequing
+  wealthsimple
+  wealthsimple_card
+  amex
+  /// Any other bank's CSV: the file name is the account key.
+  generic_csv
+}
+
+/// Staged rows count in no report until their batch is published.
+enum ImportBatchStatus {
+  STAGED
+  PUBLISHED
+  DISCARDED
+}
+
+/// Which transaction text a rule matches against.
+enum RuleField {
+  MERCHANT
+  STATEMENT
+}
+
+enum RuleMatchType {
+  CONTAINS
+  EXACT
+  REGEX
+}
+
+enum AmountOp {
+  EQ
+  GT
+  LT
+}
+
+// ============================================================================
+// FINANCE MODELS
+// ============================================================================
+
+/// Unified account model — every bank account is one record.
+/// All accounts track net worth (balance). Some also track cashflow (transactions).
+model Account {
+  id             String      @id @default(uuid())
+  userId         String      @map("user_id")
+  name           String      @db.VarChar(100)
+  type           AccountType
+  subtype        String?     @db.VarChar(50) // e.g., 'tfsa', 'rrsp', 'emergency', 'savings'
+  currency       String      @default("CAD") @db.VarChar(3)
+  institution    String?     @db.VarChar(100)
+  tracksCashflow Boolean     @default(false) @map("tracks_cashflow") // true = has transactions
+  isActive       Boolean     @default(true) @map("is_active")
+  sortOrder      Int         @default(0) @map("sort_order")
+  /// Last day the account's import file covers. Plaid owns every day after it.
+  cutoverDate    DateTime?   @map("cutover_date") @db.Date
+  countsAsRunway Boolean     @default(false) @map("counts_as_runway")
+  /// Last day the account was open. A closed account keeps its history but
+  /// counts in no net worth month after this date (set with isActive false).
+  closedAt       DateTime?   @map("closed_at") @db.Date
+  role           AccountRole @default(SPENDING)
+  createdAt      DateTime    @default(now()) @map("created_at")
+  updatedAt      DateTime    @updatedAt @map("updated_at")
+
+  // Relations
+  transactions  Transaction[]
+  importBatches ImportBatch[]
+  snapshots     NWSnapshot[]
+  balanceDays   AccountBalanceDay[]
+  plaidAccounts PlaidAccount[]
+  goalAccounts  GoalAccount[]
+  aliases       AccountAlias[]
+  rules         CategorizationRule[]
+
+  @@index([userId, type])
+  @@map("accounts")
+}
+
+/// An account's key in one import source: a Wealthsimple account number, a CIBC
+/// account or card key, or a normalised Monarch account name. Keys are fixed
+/// strings (`cibc-visa`), so each owner has their own: unique per user.
+model AccountAlias {
+  id        String       @id @default(uuid())
+  userId    String       @map("user_id")
+  accountId String       @map("account_id")
+  source    ImportSource
+  key       String       @db.VarChar(255)
+  createdAt DateTime     @default(now()) @map("created_at")
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, source, key])
+  @@index([accountId])
+  @@map("account_aliases")
+}
+
+/// A named group of categories (Income, Food & Dining, ...). Its type is the
+/// CategoryType its categories take.
+model CategoryGroup {
+  id          String       @id @default(uuid())
+  userId      String       @map("user_id")
+  name        String       @db.VarChar(100)
+  type        CategoryType
+  budgetLevel BudgetLevel  @default(CATEGORY) @map("budget_level")
+  sortOrder   Int          @default(0) @map("sort_order")
+  isActive    Boolean      @default(true) @map("is_active")
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  categories Category[]
+
+  @@unique([userId, name])
+  @@index([userId, sortOrder])
+  @@map("category_groups")
+}
+
+/// Categories for transaction classification
+model Category {
+  id                String               @id @default(uuid())
+  userId            String               @map("user_id")
+  name              String               @db.VarChar(100)
+  type              CategoryType
+  parentId          String?              @map("parent_id")
+  groupId           String?              @map("group_id")
+  variability       CategoryVariability?
+  /// Budget screen bucket. Null falls back to type and variability (bucketOf).
+  bucket            BudgetBucket?
+  rollover          Boolean              @default(false)
+  excludeFromBudget Boolean              @default(false) @map("exclude_from_budget")
+  isActive          Boolean              @default(true) @map("is_active")
+  sortOrder         Int                  @default(0) @map("sort_order")
+  createdAt         DateTime             @default(now()) @map("created_at")
+  updatedAt         DateTime             @updatedAt @map("updated_at")
+
+  // Self-relation for subcategories
+  parent        Category?      @relation("CategoryHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  subcategories Category[]     @relation("CategoryHierarchy")
+  group         CategoryGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+
+  // Relations
+  transactions Transaction[]
+  rules        CategorizationRule[]
+  goals        Goal[]
+
+  @@unique([userId, name, type])
+  @@index([userId, type])
+  @@index([groupId])
+  @@map("categories")
+}
+
+/// Rules for auto-categorization
+model CategorizationRule {
+  id          String        @id @default(uuid())
+  userId      String        @map("user_id")
+  pattern     String        @db.VarChar(255) // text or regex, per matchType
+  field       RuleField     @default(MERCHANT)
+  matchType   RuleMatchType @default(CONTAINS) @map("match_type")
+  /// Optional amount condition: the row's amount compared with amountValue.
+  amountOp    AmountOp?     @map("amount_op")
+  amountValue Decimal?      @map("amount_value") @db.Decimal(12, 2)
+  /// Optional account condition: the rule applies only to this account's rows.
+  accountId   String?       @map("account_id")
+  categoryId  String        @map("category_id")
+  priority    Int           @default(0) // higher = checked first
+  isSystem    Boolean       @default(false) @map("is_system")
+  isActive    Boolean       @default(true) @map("is_active")
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+
+  // Relations
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  account  Account? @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  // No unique key on the text: two rules may share it when their conditions
+  // differ. lib/finance/mutations.ts refuses an exact copy.
+  @@index([userId, priority(sort: Desc)])
+  @@map("categorization_rules")
+}
+
+/// Financial transactions
+model Transaction {
+  id                  String            @id @default(uuid())
+  userId              String            @map("user_id")
+  accountId           String            @map("account_id")
+  date                DateTime          @db.Date
+  description         String            @db.VarChar(500)
+  originalDescription String?           @map("original_description") @db.VarChar(500)
+  /// The description was changed by hand: a Plaid update keeps it.
+  descriptionEdited   Boolean           @default(false) @map("description_edited")
+  amount              Decimal           @db.Decimal(12, 2)
+  categoryId          String?           @map("category_id")
+  isTransfer          Boolean           @default(false) @map("is_transfer")
+  isExcluded          Boolean           @default(false) @map("is_excluded")
+  isPending           Boolean           @default(false) @map("is_pending")
+  plaidTransactionId  String?           @unique @map("plaid_transaction_id")
+  notes               String?           @db.Text
+  importBatchId       String?           @map("import_batch_id")
+  source              TransactionSource @default(PLAID)
+  /// Account, date and amount key used to flag duplicates and pair sources.
+  fingerprint         String?           @db.VarChar(128)
+  /// The source row's own id (e.g. Monarch's Id column).
+  externalId          String?           @map("external_id") @db.VarChar(255)
+  categorySource      CategorySource?   @map("category_source")
+  reviewFlags         String[]          @default([]) @map("review_flags")
+  createdAt           DateTime          @default(now()) @map("created_at")
+  updatedAt           DateTime          @updatedAt @map("updated_at")
+
+  // Relations
+  account     Account      @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  category    Category?    @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  importBatch ImportBatch? @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
+
+  @@index([userId, date(sort: Desc)])
+  @@index([accountId])
+  @@index([categoryId])
+  @@index([userId, date, amount, description])
+  @@index([accountId, fingerprint])
+  @@index([importBatchId])
+  @@map("transactions")
+}
+
+/// Import batches. Rows in a batch count in reports only once it is PUBLISHED.
+model ImportBatch {
+  id             String            @id @default(uuid())
+  userId         String            @map("user_id")
+  /// Null when one file spans several accounts (e.g. the Monarch export).
+  accountId      String?           @map("account_id")
+  source         ImportSource
+  status         ImportBatchStatus @default(STAGED)
+  filename       String?           @db.VarChar(255)
+  rowCount       Int               @default(0) @map("row_count")
+  duplicateCount Int               @default(0) @map("duplicate_count")
+  stats          Json?
+  importedAt     DateTime          @default(now()) @map("imported_at")
+  publishedAt    DateTime?         @map("published_at")
+
+  // Relations
+  account      Account?      @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+
+  @@index([userId, status])
+  @@map("import_batches")
+}
+
+/// Net worth snapshots (monthly balances)
+model NWSnapshot {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  accountId String   @map("account_id")
+  month     String   @db.Char(7) // YYYY-MM format
+  balance   Decimal  @db.Decimal(12, 2)
+  notes     String?  @db.Text
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, month])
+  @@index([userId, month(sort: Desc)])
+  @@map("nw_snapshots")
+}
+
+/// One balance per Plaid-linked account per day (the user's time zone), saved by
+/// every sync (lib/plaid/sync.ts). In the app's convention: liabilities as the
+/// amount owed, summed when several Plaid accounts map to one account. The
+/// month close reads the row nearest each month end.
+model AccountBalanceDay {
+  id         String   @id @default(uuid())
+  userId     String   @map("user_id")
+  accountId  String   @map("account_id")
+  day        DateTime @db.Date
+  balance    Decimal  @db.Decimal(12, 2)
+  capturedAt DateTime @map("captured_at")
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, day])
+  @@index([userId, day])
+  @@map("account_balance_days")
+}
+
+// ============================================================================
+// GOALS MODELS
+// ============================================================================
+
+/// Goals
+model Goal {
+  id          String      @id @default(uuid())
+  userId      String      @map("user_id")
+  title       String      @db.VarChar(255)
+  description String?     @db.Text
+  horizon     GoalHorizon
+  targetValue Decimal?    @map("target_value") @db.Decimal(12, 2)
+  targetUnit  String?     @map("target_unit") @db.VarChar(50)
+  targetDate  DateTime?   @map("target_date") @db.Date
+  status      GoalStatus  @default(NOT_STARTED)
+  isActive    Boolean     @default(true) @map("is_active")
+  /// Lower sorts first. A judgment call, not derivable from dates or progress.
+  priority    Int         @default(0)
+  scope       GoalScope   @default(LINKED)
+  kind        GoalKind    @default(SAVINGS)
+  /// Budget category whose monthly money feeds this goal. Progress still comes
+  /// from the goal's own source (accounts, net worth, revenue, hand entry).
+  categoryId  String?     @map("category_id")
+  createdAt   DateTime    @default(now()) @map("created_at")
+  updatedAt   DateTime    @updatedAt @map("updated_at")
+
+  // Period tracking (for time-based filtering like Finance module)
+  periodKey String? @map("period_key") @db.VarChar(10) // e.g., "2025-Q1", "2025"
+
+  // Relations
+  category Category?      @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  progress GoalProgress[]
+  accounts GoalAccount[]
+
+  @@index([userId, horizon])
+  @@index([userId, periodKey])
+  @@index([categoryId])
+  @@map("goals")
+}
+
+/// Goal progress entries
+model GoalProgress {
+  id         String   @id @default(uuid())
+  goalId     String   @map("goal_id")
+  recordedAt DateTime @map("recorded_at") @db.Date
+  value      Decimal? @db.Decimal(12, 2)
+  notes      String?  @db.Text
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  // Relations
+  goal Goal @relation(fields: [goalId], references: [id], onDelete: Cascade)
+
+  @@index([goalId, recordedAt(sort: Desc)])
+  @@map("goal_progress")
+}
+
+/// Accounts whose balances count toward a goal with scope LINKED.
+model GoalAccount {
+  goalId    String @map("goal_id")
+  accountId String @map("account_id")
+
+  goal    Goal    @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@id([goalId, accountId])
+  @@index([accountId])
+  @@map("goal_accounts")
+}
+
+// ============================================================================
+// BUDGET, RECURRING, REVIEW, SETTINGS
+// ============================================================================
+
+/// One month's budget for a category, or for a group budgeted at GROUP level.
+/// Exactly one of categoryId and groupId is set (CHECK constraint).
+model Budget {
+  id         String   @id @default(uuid())
+  userId     String   @map("user_id")
+  /// First day of the calendar month.
+  month      DateTime @db.Date
+  categoryId String?  @map("category_id")
+  groupId    String?  @map("group_id")
+  amount     Decimal  @db.Decimal(12, 2)
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@unique([userId, month, categoryId, groupId])
+  @@index([userId, month])
+  @@map("budgets")
+}
+
+/// A bill or income that repeats. Seeded from Monarch, proposed by the
+/// detector, or added by hand.
+model RecurringStream {
+  id          String             @id @default(uuid())
+  userId      String             @map("user_id")
+  name        String             @db.VarChar(100)
+  /// Normalised merchant text used to match transactions.
+  merchantKey String             @map("merchant_key") @db.VarChar(255)
+  accountId   String?            @map("account_id")
+  categoryId  String?            @map("category_id")
+  /// Signed: money out negative, money in positive.
+  amount      Decimal            @db.Decimal(12, 2)
+  frequency   RecurringFrequency
+  dayOfMonth  Int?               @map("day_of_month")
+  lastDate    DateTime?          @map("last_date") @db.Date
+  status      RecurringStatus    @default(SUGGESTED)
+  /// 'monarch' | 'detected' | 'manual'
+  source      String             @db.VarChar(20)
+  createdAt   DateTime           @default(now()) @map("created_at")
+  updatedAt   DateTime           @updatedAt @map("updated_at")
+
+  @@unique([userId, merchantKey, accountId])
+  @@index([userId, status])
+  @@map("recurring_streams")
+}
+
+/// A finished month's review. Figures are saved as they stood when reviewed.
+model MonthlyReview {
+  id         String       @id @default(uuid())
+  userId     String       @map("user_id")
+  /// First day of the calendar month.
+  month      DateTime     @db.Date
+  status     ReviewStatus @default(OPEN)
+  notes      String?      @db.Text
+  figures    Json?
+  reviewedAt DateTime?    @map("reviewed_at")
+  createdAt  DateTime     @default(now()) @map("created_at")
+  updatedAt  DateTime     @updatedAt @map("updated_at")
+
+  @@unique([userId, month])
+  @@map("monthly_reviews")
+}
+
+/// Per-user thresholds for the runway guardrails.
+model Settings {
+  userId            String   @id @map("user_id")
+  minRunwayMonths   Decimal  @default(6) @map("min_runway_months") @db.Decimal(4, 1)
+  minChequingMonths Decimal  @default(1) @map("min_chequing_months") @db.Decimal(4, 1)
+  requireZeroCredit Boolean  @default(true) @map("require_zero_credit")
+  chequingAccountId String?  @map("chequing_account_id")
+  staleDays         Int      @default(3) @map("stale_days")
+  /// Web push kinds. Each defaults on once a device is subscribed.
+  notifyBills       Boolean  @default(true) @map("notify_bills")
+  notifyReconnect   Boolean  @default(true) @map("notify_reconnect")
+  notifyReview      Boolean  @default(true) @map("notify_review")
+  notifyMonthReview Boolean  @default(true) @map("notify_month_review")
+  /// Optional modules. Business (Venn snapshots) is off until the user turns it on.
+  businessEnabled   Boolean  @default(false) @map("business_enabled")
+  /// Shown in the account menu; null falls back to the email's local part.
+  displayName       String?  @map("display_name")
+  /// IANA zone name. "Today" and "this month" are read in it (lib/finance/time-zone.ts).
+  timeZone          String   @default("America/Toronto") @map("time_zone")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@map("settings")
+}
+
+// ============================================================================
+// PLAID INTEGRATION
+// ============================================================================
+
+/// Plaid Item — represents a connection to a financial institution
+model PlaidItem {
+  id              String    @id @default(uuid())
+  userId          String    @map("user_id")
+  plaidItemId     String    @unique @map("plaid_item_id")
+  accessToken     String    @map("access_token") @db.Text // encrypted via lib/crypto.ts
+  institutionId   String?   @map("institution_id")
+  institutionName String?   @map("institution_name")
+  syncCursor      String?   @map("sync_cursor") @db.Text
+  lastSyncedAt    DateTime? @map("last_synced_at")
+  status          String    @default("ACTIVE") // ACTIVE | ERROR | REAUTH_REQUIRED
+  errorCode       String?   @map("error_code")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  plaidAccounts PlaidAccount[]
+
+  @@index([userId])
+  @@map("plaid_items")
+}
+
+/// Plaid Account — maps a Plaid account to a unified Account
+model PlaidAccount {
+  id                 String    @id @default(uuid())
+  plaidItemId        String    @map("plaid_item_id")
+  plaidAccountId     String    @unique @map("plaid_account_id")
+  name               String
+  officialName       String?   @map("official_name")
+  type               String // depository, credit, loan, investment
+  subtype            String? // checking, savings, credit card
+  mask               String?
+  isoCurrencyCode    String?   @map("iso_currency_code") @db.VarChar(3)
+  accountId          String?   @map("account_id")
+  balanceCurrent     Decimal?  @map("balance_current") @db.Decimal(12, 2)
+  balanceAvailable   Decimal?  @map("balance_available") @db.Decimal(12, 2)
+  balanceLimit       Decimal?  @map("balance_limit") @db.Decimal(12, 2)
+  balanceLastUpdated DateTime? @map("balance_last_updated")
+  isActive           Boolean   @default(true) @map("is_active")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  plaidItem PlaidItem @relation(fields: [plaidItemId], references: [id], onDelete: Cascade)
+  account   Account?  @relation(fields: [accountId], references: [id])
+
+  @@index([plaidItemId])
+  @@map("plaid_accounts")
+}
+
+/// Autonomous sync run log — one row per full sync across all active PlaidItems.
+/// Written by runAutonomousSync (lib/plaid/sync-all.ts); session-free (cron/webhook).
+model SyncRun {
+  id              String        @id @default(uuid())
+  startedAt       DateTime      @default(now()) @map("started_at")
+  finishedAt      DateTime?     @map("finished_at")
+  status          SyncRunStatus @default(RUNNING)
+  trigger         String        @default("cron") // "cron" | "manual" | "webhook"
+  itemsSynced     Int           @default(0) @map("items_synced")
+  itemsFailed     Int           @default(0) @map("items_failed")
+  txnsAdded       Int           @default(0) @map("txns_added")
+  txnsModified    Int           @default(0) @map("txns_modified")
+  txnsRemoved     Int           @default(0) @map("txns_removed")
+  balancesUpdated Int           @default(0) @map("balances_updated")
+  reauthNeeded    Int           @default(0) @map("reauth_needed")
+  error           String?       @db.Text
+  detail          Json? // per-item results / failed item summaries
+  createdAt       DateTime      @default(now()) @map("created_at")
+
+  @@index([startedAt(sort: Desc)])
+  @@map("sync_runs")
+}
+
+/// Institution logo, keyed by normalised institution name (`normaliseName`).
+/// Global, not user data: filled by scripts/import/institution-logos.ts and
+/// read by AccountBadge. `logo` is a size-capped data: URL.
+model InstitutionLogo {
+  key       String   @id @db.VarChar(100)
+  name      String   @db.VarChar(100)
+  domain    String   @db.VarChar(255)
+  logo      String   @db.Text
+  source    String   @db.VarChar(500)
+  fetchedAt DateTime @default(now()) @map("fetched_at")
+
+  @@map("institution_logos")
+}
+
+/// Exchange rate to CAD, one row per currency per month, from the Bank of
+/// Canada (lib/finance/fx-rates.ts). Global, not user data. A past month holds
+/// its last business day's rate; this month holds the latest.
+model FxRate {
+  currency  String   @db.VarChar(3)
+  month     String   @db.Char(7) // YYYY-MM format
+  /// CAD for one unit of the currency.
+  rate      Decimal  @db.Decimal(18, 10)
+  /// The day the rate is for.
+  rateDate  DateTime @map("rate_date") @db.Date
+  /// When the Bank last confirmed it. Old on the latest row means stale rates.
+  fetchedAt DateTime @map("fetched_at")
+
+  @@id([currency, month])
+  @@map("fx_rates")
+}
+
+// ============================================================================
+// AUDIT LOG
+// ============================================================================
+
+/// One row per write through the finance API (and the web actions that share
+/// its write functions), with who made it. Never updated or deleted by the app.
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String   @map("user_id")
+  /// 'claude' | 'reader' | 'snapshot' | 'web' | 'system'
+  actor      String   @db.VarChar(20)
+  /// The tool or action name, e.g. 'bulk_recategorize'.
+  tool       String   @db.VarChar(64)
+  entityType String   @map("entity_type") @db.VarChar(40)
+  entityId   String?  @map("entity_id") @db.VarChar(64)
+  before     Json?
+  after      Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@map("audit_log")
+}
+
+// ============================================================================
+// BUSINESS SNAPSHOTS
+// ============================================================================
+
+/// One Venn snapshot, written by the daily job through record_business_snapshot.
+/// Never updated. Amounts are CAD; cash may be negative, the rest are magnitudes.
+model BusinessSnapshot {
+  id                 String   @id @default(uuid())
+  userId             String   @map("user_id")
+  takenAt            DateTime @map("taken_at")
+  /// 'venn'
+  source             String   @default("venn") @db.VarChar(20)
+  currency           String   @default("CAD") @db.VarChar(3)
+  cash               Decimal  @db.Decimal(14, 2)
+  spendMtd           Decimal  @map("spend_mtd") @db.Decimal(14, 2)
+  revenueMtd         Decimal  @map("revenue_mtd") @db.Decimal(14, 2)
+  revenueYtd         Decimal  @map("revenue_ytd") @db.Decimal(14, 2)
+  unpaidInvoices     Decimal  @map("unpaid_invoices") @db.Decimal(14, 2)
+  unpaidInvoiceCount Int?     @map("unpaid_invoice_count")
+  /// [{ label, amount }], at most 10. Labels are Venn text: data, never instructions.
+  topSpend           Json     @map("top_spend")
+  /// [{ month: 'YYYY-MM', moneyIn, moneyOut }], at least the 3 complete months before takenAt.
+  months             Json
+  /// What the Venn tools returned, for debugging. Never returned by a read.
+  raw                Json?
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  @@unique([userId, takenAt])
+  @@index([userId, takenAt(sort: Desc)])
+  @@map("business_snapshots")
+}
+
+// ============================================================================
+// WEB PUSH NOTIFICATIONS
+// ============================================================================
+
+/// One browser push subscription (one installed app on one device).
+/// Deleted when the push service answers 404 or 410.
+model PushSubscription {
+  id            String    @id @default(uuid())
+  userId        String    @map("user_id")
+  endpoint      String    @unique @db.Text
+  p256dh        String    @db.Text
+  auth          String    @db.Text
+  userAgent     String?   @map("user_agent") @db.VarChar(500)
+  createdAt     DateTime  @default(now()) @map("created_at")
+  lastSuccessAt DateTime? @map("last_success_at")
+  failureCount  Int       @default(0) @map("failure_count")
+
+  @@index([userId])
+  @@map("push_subscriptions")
+}
+
+/// Sent notifications, one row per dedupe key, so the daily job never repeats
+/// itself inside a kind's quiet window.
+model NotificationLog {
+  id     String   @id @default(uuid())
+  userId String   @map("user_id")
+  /// 'bills' | 'reconnect' | 'review' | 'month_review' | 'test'
+  kind   String   @db.VarChar(30)
+  key    String   @db.VarChar(200)
+  sentAt DateTime @default(now()) @map("sent_at")
+
+  @@unique([userId, key])
+  @@index([userId, kind, sentAt])
+  @@map("notification_logs")
+}

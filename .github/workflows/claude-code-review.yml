@@ -1,0 +1,87 @@
+name: Claude Code Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened]
+    # Optional: Only run on specific file changes
+    # paths:
+    #   - "src/**/*.ts"
+    #   - "src/**/*.tsx"
+    #   - "src/**/*.js"
+    #   - "src/**/*.jsx"
+
+jobs:
+  claude-review:
+    # Off until the repository variable CLAUDE_REVIEW is 'true' (Settings ›
+    # Secrets and variables › Actions › Variables), so a copy of this repo
+    # without the CLAUDE_CODE_OAUTH_TOKEN secret skips the job and stays green.
+    #
+    # Then branches of this repo only. A pull request from a fork carries text
+    # and code written by a stranger, and gets no secrets anyway.
+    if: >-
+      vars.CLAUDE_REVIEW == 'true' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+
+      # Three review rounds in a row reported "I was unable to run bun run lint /
+      # check-types / test:unit", so every "verified" in those summaries meant
+      # read, not executed. Two things were missing: the toolchain (the job had
+      # no node/bun at all) and permission to invoke it. Both are below.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.11
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      # --ignore-scripts, then generate explicitly. `postinstall` is
+      # `prisma generate`, and the review job runs a contributor's branch with
+      # secrets.CLAUDE_CODE_OAUTH_TOKEN in the environment — a branch that edits
+      # a lifecycle script would otherwise execute during its own review. The
+      # explicit call reads schema.prisma (data) rather than running whatever
+      # package.json now says. The client is not optional: check-types resolves
+      # every Prisma type through it.
+      - name: Install dependencies
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bunx prisma generate
+
+      - name: Run Claude Code Review
+        id: claude-review
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The action refuses non-human actors by default, so PRs opened by our
+          # own agent were failing with "Workflow initiated by non-human actor".
+          # Named in the repository variable CLAUDE_REVIEW_ALLOWED_BOTS (for
+          # example 'my-agent[bot]') rather than '*', so an App added later
+          # cannot silently start invoking Claude here. Empty allows none.
+          allowed_bots: ${{ vars.CLAUDE_REVIEW_ALLOWED_BOTS }}
+          plugin_marketplaces: 'https://github.com/anthropics/claude-code.git'
+          plugins: 'code-review@claude-code-plugins'
+          prompt: '/code-review:code-review ${{ github.repository }}/pull/${{ github.event.pull_request.number }}'
+          # Named commands, not bare `bun`: these are fixed scripts, so a
+          # branch cannot get an arbitrary one run by asking nicely. Quoted
+          # because the action tokenises claude_args with shell-quote, which
+          # treats unquoted ( ) as shell operators and would drop them.
+          #
+          # `bun run build` is deliberately absent. It needs DATABASE_URL and the
+          # Supabase keys, and a review job has no business holding database
+          # credentials. Run it locally before merging — lint, check-types and
+          # test:unit are the three that need nothing.
+          claude_args: |
+            --allowedTools "Bash(bun run lint)" "Bash(bun run check-types)" "Bash(bun run test:unit)"
+          # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
+          # or https://code.claude.com/docs/en/cli-reference for available options
