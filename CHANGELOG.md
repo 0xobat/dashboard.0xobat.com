@@ -6,7 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
-- A splash page at `/welcome` for a signed-out first visit to `/`: who runs this copy, their links, and a Sign in link. Set your own name and links in `lib/splash.ts`, or empty the links to go straight to sign-in.
+- A splash page at `/welcome` for a signed-out first visit to `/`: a poster saying this copy is private, with the owner's links, a link to the code, and a Sign in link. Set your own links and repository in `lib/splash.ts`, or empty the links to go straight to sign-in.
 
 ## [2.0.0] - 2026-12-27
 

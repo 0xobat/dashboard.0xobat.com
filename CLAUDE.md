@@ -33,7 +33,7 @@ bun run mcp:smoke           # End-to-end check against a running app and gateway
 - **Supabase SSR Auth** via `lib/supabase/` (client.ts, server.ts, middleware.ts)
 - **Middleware** protects all routes except: `/api/*`, `/sign-in`, `/sign-up`, `/auth/callback`
 - Route group `(auth-pages)` contains public auth pages with shared layout
-- A signed-out first visit to `/` lands on `/welcome`, a splash page with the owner's links and a Sign in link (`lib/splash.ts`; empty `links` turns it off); deep links and expired sessions still go to `/sign-in`
+- A signed-out first visit to `/` lands on `/welcome`, a splash poster with the owner's links, a link to the code and a Sign in link (`app/welcome`, set up in `lib/splash.ts`; empty `links` turns it off; it has its own look and does not use the design tokens); deep links and expired sessions still go to `/sign-in`
 - `ALLOWED_EMAILS`, when set, limits who may use the server: `getCurrentUserId` and the proxy both refuse a signed-in user whose email is not listed (`lib/auth/allowed-emails.ts`)
 - The proxy skips only `/api/`, `/_next/`, the auth pages and files at the root of `public/`; a folder added to `public/` needs a matcher entry (`tests/unit/proxy-matcher.spec.ts`)
 

@@ -13,6 +13,7 @@ test('only a bare first visit to / gets the splash', () => {
 })
 
 test('splash links are https and labelled', () => {
+  expect(SPLASH.repo).toMatch(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/)
   for (const link of SPLASH.links) {
     expect(link.href).toMatch(/^https:\/\/[a-z0-9.-]+$/)
     expect(link.label.length).toBeGreaterThan(0)
@@ -23,6 +24,6 @@ test('the splash is a public page with a way to sign in', () => {
   const middleware = readFileSync('lib/supabase/middleware.ts', 'utf8')
   expect(middleware).toMatch(/publicPaths = \[[^\]]*SPLASH_PATH\]/)
   expect(SPLASH_PATH).toBe('/welcome')
-  const page = readFileSync('app/(auth-pages)/welcome/page.tsx', 'utf8')
+  const page = readFileSync('app/welcome/page.tsx', 'utf8')
   expect(page).toContain('href="/sign-in"')
 })
