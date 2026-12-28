@@ -20,7 +20,7 @@
         "jwk-to-pem": "^2.0.7",
         "lucide-react": "^0.525.0",
         "next": "^16.1.0",
-        "plaid": "^41.4.0",
+        "plaid": "^53.0.0",
         "radix-ui": "^1.4.3",
         "react": "^19.1.0",
         "react-dom": "^19.1.0",
@@ -1112,7 +1112,7 @@
 
     "pkg-types": ["pkg-types@2.3.0", "", { "dependencies": { "confbox": "0.2.4", "exsolve": "1.0.8", "pathe": "2.0.3" } }, "sha512-SIqCzDRg0s9npO5XQ3tNZioRY1uK06lA41ynBC1YmFTmnY6FjUjVt6s4LoADmwoig1qqD0oK8h1p/8mlMx8Oig=="],
 
-    "plaid": ["plaid@41.4.0", "", { "dependencies": { "axios": "1.13.6" } }, "sha512-Ku5W9Ufsa2+TS0/kY8jS6RFPtBUbTq1xNyod89qQt/Jy2L9q9CYAnNL0WlUGa+Y5HEGP990BxCUUS2lGMRxY3g=="],
+    "plaid": ["plaid@53.0.0", "", { "dependencies": { "axios": "^1.7.4" } }, "sha512-8XIQ90nXYItpKutmo0cN2HGb0Uryw474HRcRmNyCsCJfOGqvOJY5n4bZN+q8f0zSVYhYA9Tnyjd1QYz0hnfFJw=="],
 
     "playwright": ["playwright@1.61.1", "", { "dependencies": { "playwright-core": "1.61.1" }, "optionalDependencies": { "fsevents": "2.3.2" }, "bin": { "playwright": "cli.js" } }, "sha512-DWnY5o3YbLWK4GovuAVwpqL+1VwGNdUGrRr++8j8PtQQzvAVZUIMjKQ90fY689sEJZJBbZVw1rXaOKSTitkzPQ=="],
 
