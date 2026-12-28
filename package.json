@@ -31,7 +31,7 @@
     "*.{ts,tsx,md}": "prettier --write"
   },
   "dependencies": {
-    "@ai-sdk/openai-compatible": "^2.0.0",
+    "@ai-sdk/openai-compatible": "^3.0.112",
     "@nivo/sankey": "0.99.0",
     "@prisma/client": "^6.9.0",
     "@radix-ui/react-slot": "^1.2.3",
