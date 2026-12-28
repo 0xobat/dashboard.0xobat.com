@@ -1,6 +1,7 @@
 import { createServerClient, type CookieOptions } from '@supabase/ssr'
 import { type NextRequest, NextResponse } from 'next/server'
 import { isEmailAllowed, NOT_ALLOWED_REASON } from '@/lib/auth/allowed-emails'
+import { showsSplash, SPLASH_PATH } from '@/lib/splash'
 
 export const updateSession = async (request: NextRequest) => {
   try {
@@ -68,7 +69,7 @@ export const updateSession = async (request: NextRequest) => {
     } = await supabase.auth.getUser()
 
     // Handle public routes
-    const publicPaths = ['/sign-in', '/sign-up', '/auth/callback', '/forgot-password']
+    const publicPaths = ['/sign-in', '/sign-up', '/auth/callback', '/forgot-password', SPLASH_PATH]
     const isPublicPath = publicPaths.some((path) => request.nextUrl.pathname.startsWith(path))
 
     // Signed in, but not on the server's list (ALLOWED_EMAILS, when set): end
@@ -87,12 +88,17 @@ export const updateSession = async (request: NextRequest) => {
 
     // If user is not signed in and the route is protected, redirect to sign-in
     if (!user && !isPublicPath) {
+      // "Session expired" only for someone who had a session: a first visit has no auth cookie.
+      const hadSession = request.cookies.getAll().some((c) => /^sb-.*-auth-token/.test(c.name))
+      // A stranger at the front door gets the splash page; anyone who has
+      // signed in here before, or followed a link to a page, gets sign-in.
+      if (showsSplash(request.nextUrl.pathname, request.nextUrl.search, hadSession)) {
+        return NextResponse.redirect(new URL(SPLASH_PATH, request.url))
+      }
       const signInUrl = new URL('/sign-in', request.url)
       // A consent link from an OAuth client is usually a first visit, not an
       // expired session. redirectTo keeps the authorization_id for the return.
       const isConsent = request.nextUrl.pathname.startsWith('/oauth/')
-      // "Session expired" only for someone who had a session: a first visit has no auth cookie.
-      const hadSession = request.cookies.getAll().some((c) => /^sb-.*-auth-token/.test(c.name))
       if (isConsent) signInUrl.searchParams.set('reason', 'auth-required')
       else if (hadSession) signInUrl.searchParams.set('reason', 'session-expired')
       const sourcePath = request.nextUrl.pathname + request.nextUrl.search

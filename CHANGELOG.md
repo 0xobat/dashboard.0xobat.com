@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- A splash page at `/welcome` for a signed-out first visit to `/`: who runs this copy, their links, and a Sign in link. Set your own name and links in `lib/splash.ts`, or empty the links to go straight to sign-in.
+
 ## [2.0.0] - 2026-12-27
 
 The first release meant to be run by people other than its author.
