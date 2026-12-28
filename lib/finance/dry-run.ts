@@ -135,9 +135,7 @@ export function checkDryRun(
 }
 
 export type DryRunGate =
-  | { kind: 'dry-run'; dryRunId: string }
-  | { kind: 'proceed' }
-  | { kind: 'refuse'; reason: string }
+  { kind: 'dry-run'; dryRunId: string } | { kind: 'proceed' } | { kind: 'refuse'; reason: string }
 
 /**
  * The gate every large write runs before writing:

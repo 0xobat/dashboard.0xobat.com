@@ -14,14 +14,7 @@ import { AccountSelectionModal } from './account-selection-modal'
 import { AccountMappingModal } from './account-mapping-modal'
 
 type ConnectionStep =
-  | 'idle'
-  | 'linking'
-  | 'exchanging'
-  | 'selecting'
-  | 'mapping'
-  | 'confirming'
-  | 'done'
-  | 'error'
+  'idle' | 'linking' | 'exchanging' | 'selecting' | 'mapping' | 'confirming' | 'done' | 'error'
 
 const STEP_MESSAGES: Record<ConnectionStep, string> = {
   idle: 'Connect a bank',

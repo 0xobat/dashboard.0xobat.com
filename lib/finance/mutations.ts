@@ -89,8 +89,7 @@ const CATEGORY_NOT_FOUND_HINT =
 export type RecategorizeErrorCode = 'CATEGORY_NOT_FOUND'
 
 export type RecategorizeTransactionResult =
-  | RecategorizeResult
-  | { success: false; code: RecategorizeErrorCode; error: string }
+  RecategorizeResult | { success: false; code: RecategorizeErrorCode; error: string }
 
 export type CreateRuleErrorCode =
   | 'PATTERN_TOO_LONG'

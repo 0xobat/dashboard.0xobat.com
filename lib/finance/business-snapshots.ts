@@ -116,8 +116,7 @@ export interface RecordedSnapshot {
 }
 
 export type RecordSnapshotResult =
-  | { ok: true; result: RecordedSnapshot; auditId: string | null }
-  | WriteFailure
+  { ok: true; result: RecordedSnapshot; auditId: string | null } | WriteFailure
 
 const failure = (error: string): WriteFailure => ({ ok: false, code: 'INVALID_INPUT', error })
 

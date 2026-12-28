@@ -237,9 +237,10 @@ export function revenueInMonth(
 ): number | null {
   const last = snapshots
     .filter((s) => monthInZone(s.takenAt, timeZone) === month)
-    .reduce<
-      (typeof snapshots)[number] | null
-    >((hit, s) => (hit && hit.takenAt >= s.takenAt ? hit : s), null)
+    .reduce<(typeof snapshots)[number] | null>(
+      (hit, s) => (hit && hit.takenAt >= s.takenAt ? hit : s),
+      null
+    )
   return last ? revenueProgress(targetUnit, last, last.takenAt, timeZone).current : null
 }
 
